@@ -83,3 +83,8 @@ class Variable(Expression):
 class Assignment(Expression):
     name: str
     value: Expression
+
+@dataclass
+class FunctionCall(Expression):
+    name: str
+    arguments: List[Expression]

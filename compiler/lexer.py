@@ -3,7 +3,7 @@ from .tokens import Token, TokenType
 
 KEYWORDS = {"int", "return", "if", "while", "else", "void"}
 OPERATORS = {"+", "-", "*", "/", "=", "==", "<", ">", "<=", ">="}
-SYMBOLS = {";", "{", "}", "(", ")"}
+SYMBOLS = {";", "{", "}", "(", ")", ","}
 
 class Lexer:
     def __init__(self, source: str):
