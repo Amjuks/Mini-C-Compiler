@@ -1,11 +1,11 @@
-"""Code generator for x86-64 assembly"""
-from typing import List, Dict, Set
+"""Code generator for x86-32 assembly (cdecl calling convention)"""
+from typing import List, Dict
 from .ir import *
 from .errors import CodeGenError
 
 
 class CodeGenerator:
-    """Generates x86-64 assembly from IR instructions"""
+    """Generates x86-32 assembly from IR instructions"""
     def __init__(self, instructions: List[IRInstruction]):
         self.instructions = instructions
         self.output: List[str] = []
@@ -26,7 +26,6 @@ class CodeGenerator:
 
     def emit_header(self) -> None:
         """Emit assembly header"""
-        self.output.append("    .intel_syntax noprefix")
         self.output.append("    .text")
         self.output.append("")
 
@@ -42,11 +41,11 @@ class CodeGenerator:
 
         # Otherwise it's a variable or temp - allocate on stack if needed
         if name not in self.variable_map:
-            self.stack_offset += 8  # Allocate 8 bytes (64-bit)
+            self.stack_offset += 4  # Allocate 4 bytes (32-bit)
             self.variable_map[name] = self.stack_offset
 
         offset = self.variable_map[name]
-        return f"QWORD PTR [rbp-{offset}]"
+        return f"-{offset}(%ebp)"
 
     def gen_instruction(self, instr: IRInstruction) -> None:
         """Generate assembly for an IR instruction"""
@@ -77,22 +76,29 @@ class CodeGenerator:
         self.variable_map = {}  # Reset variable map for new function
         self.stack_offset = 0
 
-        # Map parameters to their locations
-        # For simplicity, we'll store parameters on the stack
-        # In real x86-64, first 6 args go in rdi, rsi, rdx, rcx, r8, r9
-        for i, param in enumerate(instr.params):
-            self.stack_offset += 8
-            self.variable_map[param] = self.stack_offset
-
-        self.emit(f"    .globl {instr.name}")
-        self.emit(f"{instr.name}:")
-        self.emit("    push rbp")
-        self.emit("    mov rbp, rsp")
+        self.emit(f"    .globl _{instr.name}")
+        self.emit(f"_{instr.name}:")
+        self.emit("    pushl %ebp")
+        self.emit("    movl %esp, %ebp")
 
         # We'll allocate stack space after we know how much we need
         # For now, allocate a reasonable amount (256 bytes)
-        self.emit("    sub rsp, 256")
+        self.emit("    subl $256, %esp")
         self.emit("")
+
+        # x86-32 cdecl calling convention: all params on stack
+        # Parameters are at ebp+8, ebp+12, ebp+16, etc.
+        # Copy them to local stack locations for easier access
+        for i, param in enumerate(instr.params):
+            self.stack_offset += 4
+            self.variable_map[param] = self.stack_offset
+            # Load parameter from caller's stack frame
+            self.emit(f"    movl {8 + i * 4}(%ebp), %eax")
+            # Store to our local stack frame
+            self.emit(f"    movl %eax, -{self.stack_offset}(%ebp)")
+
+        if instr.params:
+            self.emit("")
 
     def gen_function_end(self, instr: FunctionEnd) -> None:
         """Generate function epilogue"""
@@ -109,12 +115,12 @@ class CodeGenerator:
 
         # If source is a constant
         if src.isdigit() or (src.startswith('-') and src[1:].isdigit()):
-            self.emit(f"    mov {dest_loc}, {src}")
+            self.emit(f"    movl ${src}, {dest_loc}")
         else:
             # Source is a variable
             src_loc = self.get_location(src)
-            self.emit(f"    mov rax, {src_loc}")
-            self.emit(f"    mov {dest_loc}, rax")
+            self.emit(f"    movl {src_loc}, %eax")
+            self.emit(f"    movl %eax, {dest_loc}")
 
     def gen_binary_op(self, instr: BinaryOp) -> None:
         """Generate binary operation"""
@@ -122,76 +128,76 @@ class CodeGenerator:
         right = instr.right
         dest_loc = self.get_location(instr.dest)
 
-        # Load left operand into rax
+        # Load left operand into eax
         if left.isdigit() or (left.startswith('-') and left[1:].isdigit()):
-            self.emit(f"    mov rax, {left}")
+            self.emit(f"    movl ${left}, %eax")
         else:
             left_loc = self.get_location(left)
-            self.emit(f"    mov rax, {left_loc}")
+            self.emit(f"    movl {left_loc}, %eax")
 
-        # Load right operand into rbx
+        # Load right operand into ebx
         if right.isdigit() or (right.startswith('-') and right[1:].isdigit()):
-            self.emit(f"    mov rbx, {right}")
+            self.emit(f"    movl ${right}, %ebx")
         else:
             right_loc = self.get_location(right)
-            self.emit(f"    mov rbx, {right_loc}")
+            self.emit(f"    movl {right_loc}, %ebx")
 
         # Perform operation
         if instr.op == "+":
-            self.emit("    add rax, rbx")
+            self.emit("    addl %ebx, %eax")
         elif instr.op == "-":
-            self.emit("    sub rax, rbx")
+            self.emit("    subl %ebx, %eax")
         elif instr.op == "*":
-            self.emit("    imul rax, rbx")
+            self.emit("    imull %ebx, %eax")
         elif instr.op == "/":
-            self.emit("    cqo")  # Sign extend rax into rdx:rax
-            self.emit("    idiv rbx")
+            self.emit("    cdq")  # Sign extend eax into edx:eax
+            self.emit("    idivl %ebx")
         elif instr.op == "==":
-            self.emit("    cmp rax, rbx")
-            self.emit("    sete al")
-            self.emit("    movzx rax, al")
+            self.emit("    cmpl %ebx, %eax")
+            self.emit("    sete %al")
+            self.emit("    movzbl %al, %eax")
         elif instr.op == "<":
-            self.emit("    cmp rax, rbx")
-            self.emit("    setl al")
-            self.emit("    movzx rax, al")
+            self.emit("    cmpl %ebx, %eax")
+            self.emit("    setl %al")
+            self.emit("    movzbl %al, %eax")
         elif instr.op == ">":
-            self.emit("    cmp rax, rbx")
-            self.emit("    setg al")
-            self.emit("    movzx rax, al")
+            self.emit("    cmpl %ebx, %eax")
+            self.emit("    setg %al")
+            self.emit("    movzbl %al, %eax")
         elif instr.op == "<=":
-            self.emit("    cmp rax, rbx")
-            self.emit("    setle al")
-            self.emit("    movzx rax, al")
+            self.emit("    cmpl %ebx, %eax")
+            self.emit("    setle %al")
+            self.emit("    movzbl %al, %eax")
         elif instr.op == ">=":
-            self.emit("    cmp rax, rbx")
-            self.emit("    setge al")
-            self.emit("    movzx rax, al")
+            self.emit("    cmpl %ebx, %eax")
+            self.emit("    setge %al")
+            self.emit("    movzbl %al, %eax")
         else:
             raise CodeGenError(f"Unknown binary operator: {instr.op}")
 
         # Store result
-        self.emit(f"    mov {dest_loc}, rax")
+        self.emit(f"    movl %eax, {dest_loc}")
 
     def gen_unary_op(self, instr: UnaryOp) -> None:
         """Generate unary operation"""
         operand = instr.operand
         dest_loc = self.get_location(instr.dest)
 
-        # Load operand into rax
+        # Load operand into eax
         if operand.isdigit() or (operand.startswith('-') and operand[1:].isdigit()):
-            self.emit(f"    mov rax, {operand}")
+            self.emit(f"    movl ${operand}, %eax")
         else:
             operand_loc = self.get_location(operand)
-            self.emit(f"    mov rax, {operand_loc}")
+            self.emit(f"    movl {operand_loc}, %eax")
 
         # Perform operation
         if instr.op == "-":
-            self.emit("    neg rax")
+            self.emit("    negl %eax")
         else:
             raise CodeGenError(f"Unknown unary operator: {instr.op}")
 
         # Store result
-        self.emit(f"    mov {dest_loc}, rax")
+        self.emit(f"    movl %eax, {dest_loc}")
 
     def gen_jump(self, instr: Jump) -> None:
         """Generate unconditional jump"""
@@ -201,51 +207,50 @@ class CodeGenerator:
         """Generate conditional jump"""
         condition = instr.condition
 
-        # Load condition into rax
+        # Load condition into eax
         if condition.isdigit() or (condition.startswith('-') and condition[1:].isdigit()):
-            self.emit(f"    mov rax, {condition}")
+            self.emit(f"    movl ${condition}, %eax")
         else:
             cond_loc = self.get_location(condition)
-            self.emit(f"    mov rax, {cond_loc}")
+            self.emit(f"    movl {cond_loc}, %eax")
 
         # Test if non-zero (true)
-        self.emit("    test rax, rax")
+        self.emit("    testl %eax, %eax")
         self.emit(f"    jnz .{self.current_function}_{instr.label}")
 
     def gen_call(self, instr) -> None:
         """Generate function call"""
-        # Simplified calling convention - push args in reverse order
-        # In proper x86-64, first 6 args go in rdi, rsi, rdx, rcx, r8, r9
+        # x86-32 cdecl calling convention: push arguments right-to-left
         for arg in reversed(instr.args):
             if arg.isdigit() or (arg.startswith('-') and arg[1:].isdigit()):
-                self.emit(f"    push {arg}")
+                self.emit(f"    pushl ${arg}")
             else:
                 arg_loc = self.get_location(arg)
-                self.emit(f"    mov rax, {arg_loc}")
-                self.emit("    push rax")
+                self.emit(f"    movl {arg_loc}, %eax")
+                self.emit("    pushl %eax")
 
         # Call the function
-        self.emit(f"    call {instr.func}")
+        self.emit(f"    call _{instr.func}")
 
-        # Clean up stack (pop arguments)
+        # Clean up stack (caller's responsibility in cdecl)
         if len(instr.args) > 0:
-            self.emit(f"    add rsp, {len(instr.args) * 8}")
+            self.emit(f"    addl ${len(instr.args) * 4}, %esp")
 
         # Store return value
         dest_loc = self.get_location(instr.dest)
-        self.emit(f"    mov {dest_loc}, rax")
+        self.emit(f"    movl %eax, {dest_loc}")
 
     def gen_return(self, instr: Return) -> None:
         """Generate return statement"""
         if instr.value:
-            # Load return value into rax
+            # Load return value into eax
             if instr.value.isdigit() or (instr.value.startswith('-') and instr.value[1:].isdigit()):
-                self.emit(f"    mov rax, {instr.value}")
+                self.emit(f"    movl ${instr.value}, %eax")
             else:
                 value_loc = self.get_location(instr.value)
-                self.emit(f"    mov rax, {value_loc}")
+                self.emit(f"    movl {value_loc}, %eax")
 
         # Epilogue
-        self.emit("    mov rsp, rbp")
-        self.emit("    pop rbp")
+        self.emit("    movl %ebp, %esp")
+        self.emit("    popl %ebp")
         self.emit("    ret")
