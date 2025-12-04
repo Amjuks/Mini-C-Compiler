@@ -1,0 +1,3 @@
+class IRGenerator:
+    def __init__(self):
+        ...
