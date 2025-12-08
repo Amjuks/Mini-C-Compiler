@@ -43,7 +43,6 @@ class Lexer:
         tokens.append(Token(TokenType.EOF, "", self.line, self.column))
         return tokens
 
-    # Private helpers
     def _is_end(self) -> bool:
         return self.position >= self.length
 

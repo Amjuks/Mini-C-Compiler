@@ -15,16 +15,13 @@ class CompilerError(Exception):
             return f"Error at line {self.line}: {self.message}"
         return f"Error: {self.message}"
 
-
 class SemanticError(CompilerError):
     """Semantic analysis errors (type checking, scope, etc.)"""
     pass
 
-
 class CodeGenError(CompilerError):
     """Code generation errors"""
     pass
-
 
 class IRError(CompilerError):
     """Intermediate representation errors"""

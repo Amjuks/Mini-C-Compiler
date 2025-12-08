@@ -3,14 +3,12 @@ from typing import Dict, List, Optional
 from .ast import *
 from .errors import SemanticError
 
-
 class Symbol:
     """Represents a symbol in the symbol table"""
     def __init__(self, name: str, symbol_type: str, kind: str):
         self.name = name
-        self.type = symbol_type  # e.g., "int", "void"
-        self.kind = kind  # "variable", "function", "parameter"
-
+        self.type = symbol_type  
+        self.kind = kind
 
 class SymbolTable:
     """Symbol table for tracking variables and functions in scope"""
@@ -36,7 +34,6 @@ class SymbolTable:
         """Check if a symbol exists in this scope or parent scopes"""
         return self.resolve(name) is not None
 
-
 class SemanticAnalyzer:
     """Performs semantic analysis on the AST"""
     def __init__(self):
@@ -46,13 +43,12 @@ class SemanticAnalyzer:
 
     def analyze(self, program: Program) -> None:
         """Main entry point for semantic analysis"""
-        # First pass: collect all function declarations
+        
         for decl in program.declarations:
             if isinstance(decl, FuncDecl):
                 param_types = [p.type for p in decl.params]
                 self.global_scope.define(decl.name, decl.type, "function")
 
-        # Second pass: analyze each declaration
         for decl in program.declarations:
             self.analyze_declaration(decl)
 
@@ -65,47 +61,39 @@ class SemanticAnalyzer:
 
     def analyze_var_decl(self, decl: VarDecl) -> None:
         """Analyze a variable declaration"""
-        # Check if initializer exists and has correct type
+        
         if decl.initializer:
             init_type = self.analyze_expression(decl.initializer)
             if decl.type != "void" and init_type != decl.type:
                 raise SemanticError(f"Type mismatch in variable '{decl.name}': expected {decl.type}, got {init_type}")
 
-        # Add to current scope
         self.current_scope.define(decl.name, decl.type, "variable")
 
     def analyze_func_decl(self, decl: FuncDecl) -> None:
         """Analyze a function declaration"""
         self.current_function_type = decl.type
 
-        # Create new scope for function
         self.current_scope = SymbolTable(self.current_scope)
 
-        # Add parameters to scope
         for param in decl.params:
             self.current_scope.define(param.name, param.type, "parameter")
 
-        # Analyze function body
         self.analyze_block(decl.body)
 
-        # Return to parent scope
         self.current_scope = self.current_scope.parent
         self.current_function_type = None
 
     def analyze_block(self, block: Block) -> None:
         """Analyze a block statement"""
-        # Create new scope for block
+        
         self.current_scope = SymbolTable(self.current_scope)
 
-        # Analyze declarations
         for decl in block.declarations:
             self.analyze_var_decl(decl)
 
-        # Analyze statements
         for stmt in block.statements:
             self.analyze_statement(stmt)
 
-        # Return to parent scope
         self.current_scope = self.current_scope.parent
 
     def analyze_statement(self, stmt: Statement) -> None:
@@ -123,20 +111,18 @@ class SemanticAnalyzer:
 
     def analyze_if_statement(self, stmt: IfStatement) -> None:
         """Analyze an if statement"""
-        # Check condition is valid
+        
         self.analyze_expression(stmt.condition)
 
-        # Analyze branches
         self.analyze_statement(stmt.then_branch)
         if stmt.else_branch:
             self.analyze_statement(stmt.else_branch)
 
     def analyze_while_statement(self, stmt: WhileStatement) -> None:
         """Analyze a while statement"""
-        # Check condition is valid
+        
         self.analyze_expression(stmt.condition)
 
-        # Analyze body
         self.analyze_statement(stmt.body)
 
     def analyze_return_statement(self, stmt: ReturnStatement) -> None:
@@ -146,7 +132,6 @@ class SemanticAnalyzer:
 
         return_type = self.analyze_expression(stmt.expression)
 
-        # Check return type matches function return type
         if return_type != self.current_function_type:
             raise SemanticError(
                 f"Return type mismatch: expected {self.current_function_type}, got {return_type}"
@@ -155,7 +140,7 @@ class SemanticAnalyzer:
     def analyze_expression(self, expr: Expression) -> str:
         """Analyze an expression and return its type"""
         if isinstance(expr, Literal):
-            return "int"  # All literals are int in Mini-C
+            return "int"  
 
         elif isinstance(expr, Variable):
             symbol = self.current_scope.resolve(expr.name)
@@ -183,7 +168,6 @@ class SemanticAnalyzer:
             left_type = self.analyze_expression(expr.left)
             right_type = self.analyze_expression(expr.right)
 
-            # Both operands must be int
             if left_type != "int" or right_type != "int":
                 raise SemanticError(f"Binary operator '{expr.operator}' requires int operands")
 
@@ -192,7 +176,6 @@ class SemanticAnalyzer:
         elif isinstance(expr, Unary):
             operand_type = self.analyze_expression(expr.operand)
 
-            # Unary operators only work on int
             if operand_type != "int":
                 raise SemanticError(f"Unary operator '{expr.operator}' requires int operand")
 
@@ -205,7 +188,6 @@ class SemanticAnalyzer:
             if symbol.kind != "function":
                 raise SemanticError(f"'{expr.name}' is not a function")
 
-            # Check argument types (simplified - just verify they're valid expressions)
             for arg in expr.arguments:
                 self.analyze_expression(arg)
 
